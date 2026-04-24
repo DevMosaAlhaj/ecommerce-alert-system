@@ -1,0 +1,337 @@
+{
+  "name": "E-Commerce Real-Time Alert System",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopify-webhook",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "shopify-webhook",
+      "name": "Shopify Webhook Receiver",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 400],
+      "webhookId": "shopify-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Route Shopify webhook events by topic header\nconst headers = $input.first().json.headers || {};\nconst topic = headers['x-shopify-topic'] || '';\nconst body = $input.first().json.body || $input.first().json;\n\nreturn [{\n  json: {\n    topic,\n    eventType: topic.split('/')[1] || 'unknown',\n    resourceType: topic.split('/')[0] || 'unknown',\n    data: body\n  }\n}];"
+      },
+      "id": "route-event",
+      "name": "Route Event Type",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 400]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            {
+              "output": 0,
+              "outputKey": "order",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.topic }}",
+                    "rightValue": "orders/create",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "output": 1,
+              "outputKey": "product",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.topic }}",
+                    "rightValue": "products/update",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "output": 2,
+              "outputKey": "payment",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.topic }}",
+                    "rightValue": "orders/updated",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "output": 3,
+              "outputKey": "fulfillment",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.resourceType }}",
+                    "rightValue": "fulfillments",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "fallbackOutput": 4
+      },
+      "id": "switch-event",
+      "name": "Switch by Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [700, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Evaluate order alerts\nconst order = $input.first().json.data;\nconst threshold = parseInt(process.env.HIGH_VALUE_ORDER_THRESHOLD || '200');\nconst total = parseFloat(order.total_price || '0');\nconst alerts = [];\n\nif (total >= threshold) {\n  alerts.push({\n    alertType: 'high_value_order',\n    priority: 'normal',\n    channel: 'orders',\n    title: 'High Value Order',\n    message: `*High Value Order: $${total.toFixed(2)}*\\nCustomer: ${order.email}\\nItems: ${(order.line_items || []).map(i => i.title).join(', ')}\\nOrder #: ${order.order_number}`,\n    data: { orderId: order.id, orderNumber: order.order_number, total, email: order.email }\n  });\n}\n\nreturn alerts.length ? alerts.map(a => ({ json: a })) : [{ json: { alertType: 'order_logged', priority: 'digest', skip: true } }];"
+      },
+      "id": "eval-order",
+      "name": "Evaluate Order Alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [950, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Evaluate product/inventory alerts\nconst product = $input.first().json.data;\nconst variants = product.variants || [];\nconst threshold = parseInt(process.env.STOCKOUT_WARNING_THRESHOLD || '5');\nconst alerts = [];\n\nfor (const variant of variants) {\n  if (variant.inventory_quantity <= threshold) {\n    alerts.push({\n      alertType: 'stockout_warning',\n      priority: variant.inventory_quantity === 0 ? 'critical' : 'high',\n      channel: 'inventory',\n      title: variant.inventory_quantity === 0 ? 'OUT OF STOCK' : 'Low Stock Warning',\n      message: `*${variant.inventory_quantity === 0 ? ':rotating_light: OUT OF STOCK' : ':warning: Low Stock'}*\\nProduct: ${product.title}\\nVariant: ${variant.title}\\nCurrent Stock: ${variant.inventory_quantity}\\nReorder Level: ${threshold}`,\n      data: { productId: product.id, variantId: variant.id, stock: variant.inventory_quantity }\n    });\n  }\n}\n\nreturn alerts.length ? alerts.map(a => ({ json: a })) : [{ json: { alertType: 'product_logged', priority: 'digest', skip: true } }];"
+      },
+      "id": "eval-product",
+      "name": "Evaluate Stock Alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [950, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Evaluate payment alerts\nconst order = $input.first().json.data;\nconst financialStatus = order.financial_status || '';\nconst alerts = [];\n\nif (['refunded', 'voided', 'partially_refunded'].includes(financialStatus)) {\n  alerts.push({\n    alertType: 'payment_failure',\n    priority: 'high',\n    channel: 'payments',\n    sms: true,\n    title: 'Payment Issue',\n    message: `*Payment Alert: ${financialStatus.replace('_', ' ').toUpperCase()}*\\nOrder #: ${order.order_number}\\nAmount: $${parseFloat(order.total_price || '0').toFixed(2)}\\nCustomer: ${order.email}`,\n    data: { orderId: order.id, status: financialStatus, total: order.total_price }\n  });\n}\n\nreturn alerts.length ? alerts.map(a => ({ json: a })) : [{ json: { alertType: 'payment_logged', priority: 'digest', skip: true } }];"
+      },
+      "id": "eval-payment",
+      "name": "Evaluate Payment Alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [950, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fulfillment alert — pass through for now\nreturn [{ json: { alertType: 'fulfillment_logged', priority: 'digest', skip: true } }];"
+      },
+      "id": "eval-fulfillment",
+      "name": "Evaluate Fulfillment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [950, 800]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": "true",
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "check-has-alert",
+      "name": "Has Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1200, 400]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            {
+              "output": 0,
+              "outputKey": "normal",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.priority }}",
+                    "rightValue": "normal",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "output": 1,
+              "outputKey": "high",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.priority }}",
+                    "rightValue": "high",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "output": 2,
+              "outputKey": "critical",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.priority }}",
+                    "rightValue": "critical",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "fallbackOutput": 0
+      },
+      "id": "route-priority",
+      "name": "Route by Priority",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [1450, 500]
+    },
+    {
+      "parameters": {
+        "channel": "#orders",
+        "text": "={{ $json.message }}",
+        "otherOptions": {}
+      },
+      "id": "slack-normal",
+      "name": "Slack Normal",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1700, 300],
+      "credentials": { "slackApi": { "id": "SLACK_CRED_ID", "name": "Slack API" } }
+    },
+    {
+      "parameters": {
+        "channel": "={{ '#' + ($json.channel || 'orders') }}",
+        "text": "={{ $json.message }}",
+        "otherOptions": {}
+      },
+      "id": "slack-high",
+      "name": "Slack High",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1700, 500],
+      "credentials": { "slackApi": { "id": "SLACK_CRED_ID", "name": "Slack API" } }
+    },
+    {
+      "parameters": {
+        "channel": "#alerts-critical",
+        "text": "=:rotating_light: CRITICAL — {{ $json.title }}\\n{{ $json.message }}",
+        "otherOptions": {}
+      },
+      "id": "slack-critical",
+      "name": "Slack Critical",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1700, 700],
+      "credentials": { "slackApi": { "id": "SLACK_CRED_ID", "name": "Slack API" } }
+    },
+    {
+      "parameters": {
+        "from": "={{ $env.TWILIO_PHONE_NUMBER }}",
+        "to": "={{ $env.ALERT_RECIPIENT_PHONE }}",
+        "message": "=[CRITICAL] {{ $json.title }} — Check Slack for details."
+      },
+      "id": "twilio-sms",
+      "name": "Send SMS Alert",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1950, 700],
+      "credentials": { "twilioApi": { "id": "TWILIO_CRED_ID", "name": "Twilio API" } }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 18 * * *" }]
+        }
+      },
+      "id": "daily-digest-trigger",
+      "name": "Daily Digest Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 1000]
+    },
+    {
+      "parameters": {
+        "channel": "#orders",
+        "text": "=:mailbox: *Daily Alert Digest — {{ $now.format('yyyy-MM-dd') }}*\\n_Summary of all alerts from today will appear here._",
+        "otherOptions": {}
+      },
+      "id": "slack-digest",
+      "name": "Send Daily Digest",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [500, 1000],
+      "credentials": { "slackApi": { "id": "SLACK_CRED_ID", "name": "Slack API" } }
+    }
+  ],
+  "connections": {
+    "Shopify Webhook Receiver": {
+      "main": [[{ "node": "Route Event Type", "type": "main", "index": 0 }]]
+    },
+    "Route Event Type": {
+      "main": [[{ "node": "Switch by Event", "type": "main", "index": 0 }]]
+    },
+    "Switch by Event": {
+      "main": [
+        [{ "node": "Evaluate Order Alerts", "type": "main", "index": 0 }],
+        [{ "node": "Evaluate Stock Alerts", "type": "main", "index": 0 }],
+        [{ "node": "Evaluate Payment Alerts", "type": "main", "index": 0 }],
+        [{ "node": "Evaluate Fulfillment", "type": "main", "index": 0 }],
+        [{ "node": "Evaluate Order Alerts", "type": "main", "index": 0 }]
+      ]
+    },
+    "Evaluate Order Alerts": {
+      "main": [[{ "node": "Has Alert?", "type": "main", "index": 0 }]]
+    },
+    "Evaluate Stock Alerts": {
+      "main": [[{ "node": "Has Alert?", "type": "main", "index": 0 }]]
+    },
+    "Evaluate Payment Alerts": {
+      "main": [[{ "node": "Has Alert?", "type": "main", "index": 0 }]]
+    },
+    "Evaluate Fulfillment": {
+      "main": [[{ "node": "Has Alert?", "type": "main", "index": 0 }]]
+    },
+    "Has Alert?": {
+      "main": [
+        [],
+        [{ "node": "Route by Priority", "type": "main", "index": 0 }]
+      ]
+    },
+    "Route by Priority": {
+      "main": [
+        [{ "node": "Slack Normal", "type": "main", "index": 0 }],
+        [{ "node": "Slack High", "type": "main", "index": 0 }],
+        [{ "node": "Slack Critical", "type": "main", "index": 0 }, { "node": "Send SMS Alert", "type": "main", "index": 0 }]
+      ]
+    },
+    "Daily Digest Trigger": {
+      "main": [[{ "node": "Send Daily Digest", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [
+    { "name": "ecommerce-alerts" },
+    { "name": "shopify" },
+    { "name": "slack" },
+    { "name": "twilio" }
+  ]
+}

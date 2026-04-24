@@ -1,0 +1,91 @@
+<div class="min-h-screen bg-gray-950 text-gray-100">
+  <!-- Header -->
+  <header class="border-b border-gray-800 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-10">
+    <div class="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <span class="text-xl">🔔</span>
+        <h1 class="text-xl font-semibold text-white">E-Commerce Alert System</h1>
+        <span class="text-xs text-gray-500">Shopify → n8n → Slack + SMS</span>
+      </div>
+      <div class="flex items-center gap-4 text-sm text-gray-400">
+        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> n8n Active</span>
+        <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-400"></span> Shopify Connected</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="max-w-7xl mx-auto px-6 py-6">
+    <!-- Stats -->
+    <div class="grid grid-cols-5 gap-4 mb-6">
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-4">
+        <div class="text-sm text-gray-500 mb-1">Total Alerts</div>
+        <div class="text-2xl font-bold text-white">{{ totalAlerts() }}</div>
+      </div>
+      <div class="bg-gray-900 border border-red-500/30 rounded-lg p-4">
+        <div class="text-sm text-red-400/70 mb-1">Critical</div>
+        <div class="text-2xl font-bold text-red-400">{{ criticalCount() }}</div>
+      </div>
+      <div class="bg-gray-900 border border-amber-500/30 rounded-lg p-4">
+        <div class="text-sm text-amber-400/70 mb-1">High Priority</div>
+        <div class="text-2xl font-bold text-amber-400">{{ highCount() }}</div>
+      </div>
+      <div class="bg-gray-900 border border-blue-500/30 rounded-lg p-4">
+        <div class="text-sm text-blue-400/70 mb-1">Normal</div>
+        <div class="text-2xl font-bold text-blue-400">{{ totalAlerts() - criticalCount() - highCount() }}</div>
+      </div>
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-4">
+        <div class="text-sm text-gray-500 mb-1">SMS Sent</div>
+        <div class="text-2xl font-bold text-purple-400">{{ smsCount() }}</div>
+      </div>
+    </div>
+
+    <!-- Priority Filters -->
+    <div class="flex gap-1 mb-4 bg-gray-900 rounded-lg p-1 w-fit">
+      @for (f of filters(); track f) {
+        <button (click)="setFilter(f)"
+          [class]="activeFilter() === f ? 'bg-gray-700 text-white px-4 py-2 rounded-md text-sm font-medium' : 'text-gray-400 px-4 py-2 rounded-md text-sm font-medium hover:text-white'">
+          {{ f === 'all' ? 'All Alerts' : (f === 'critical' ? '🚨 Critical' : f === 'high' ? '⚠️ High' : 'ℹ️ Normal') }}
+        </button>
+      }
+    </div>
+
+    <!-- Alert List -->
+    <div class="space-y-3">
+      @for (alert of filteredAlerts(); track alert.id) {
+        <div class="bg-gray-900 border rounded-lg p-4 hover:bg-gray-800/50 transition-colors"
+          [ngClass]="getPriorityClass(alert.priority)">
+          <div class="flex items-start gap-4">
+            <span class="text-2xl mt-0.5">{{ getTypeIcon(alert.type) }}</span>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 mb-1">
+                <span class="text-sm font-semibold">{{ alert.title }}</span>
+                <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                  [ngClass]="getPriorityClass(alert.priority)">
+                  {{ alert.priority }}
+                </span>
+                @if (alert.smsSent) {
+                  <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-400">
+                    SMS SENT
+                  </span>
+                }
+              </div>
+              <div class="text-sm text-gray-300">{{ alert.message }}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-xs text-gray-500">{{ alert.channel }}</div>
+              <div class="text-xs text-gray-600 mt-1">{{ formatTimeAgo(alert.timestamp) }}</div>
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <footer class="border-t border-gray-800 mt-8 py-6">
+    <div class="max-w-7xl mx-auto px-6 flex items-center justify-between text-xs text-gray-600">
+      <span>Built with n8n + Shopify + Slack + Twilio SMS</span>
+      <span>Shopify Webhooks → n8n Alert Engine → Slack Channels + SMS Escalation</span>
+    </div>
+  </footer>
+</div>
